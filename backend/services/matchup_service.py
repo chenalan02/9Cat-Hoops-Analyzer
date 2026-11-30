@@ -5,6 +5,7 @@ import numpy as np
 from backend.services.lineup_solver import (
     calculate_weekly_player_games,
     get_league_roster_slots,
+    resolve_matchup_window,
     solve_optimal_lineup,
 )
 from backend.services.live_scoreboard import (
@@ -20,7 +21,11 @@ from backend.services.stats_utils import (
     prob_positive,
     ratio_mean_and_var,
 )
-from backend.services.yahoo_client import get_live_team_stats, resolve_league_key
+from backend.services.yahoo_client import (
+    get_live_team_stats,
+    get_matchup_week_bounds,
+    resolve_league_key,
+)
 
 _COUNTING_STATS = ("pts", "reb", "ast", "stl", "blk", "tov", "fg3m")
 _EFFICIENCY_STATS = ("fg", "ft")
@@ -139,12 +144,13 @@ def _fetch_live_matchup_context(
 ):
     date_start_str = parse_iso_date(date_start).isoformat()
     league_key = resolve_league_key(yahoo_query)
+    week_start, week_end = get_matchup_week_bounds(yahoo_query, week_num, league_key)
 
     if live_progress_by_date is None:
         with ThreadPoolExecutor(max_workers=3) as executor:
             f1 = executor.submit(get_live_team_stats, yahoo_query, team1["team_id"], week_num, league_key)
             f2 = executor.submit(get_live_team_stats, yahoo_query, team2["team_id"], week_num, league_key)
-            f_espn = executor.submit(get_live_game_progress, date_start)
+            f_espn = executor.submit(get_live_game_progress, date_start, None, week_start)
             scoreboard1, live_games1 = f1.result()
             scoreboard2, live_games2 = f2.result()
             live_progress_by_date = f_espn.result()
@@ -173,6 +179,8 @@ def _fetch_live_matchup_context(
         stats_source,
         nba_schedule,
         extra_dates=extra_dates,
+        week_start=week_start,
+        week_end=week_end,
     )
     players_dict = {player["name"]: player for player in (team1["players"] + team2["players"])}
     active_slots, _ = get_league_roster_slots(roster_positions)
@@ -192,8 +200,17 @@ def _fetch_live_matchup_context(
         date_start,
         nba_schedule,
         live_progress_by_date=live_progress_by_date,
+        week_start=week_start,
+        week_end=week_end,
     )
     inactive_players = build_inactive_players(team1, team2, player_games)
+    period_start, period_end = resolve_matchup_window(date_start_str, week_start, week_end)
+    matchup_period = {
+        "week_num": week_num,
+        "week_start": period_start.isoformat(),
+        "week_end": period_end.isoformat(),
+        "num_days": (period_end - period_start).days + 1,
+    }
 
     return (
         optimal_lineups,
@@ -208,6 +225,7 @@ def _fetch_live_matchup_context(
         live_progress_by_date,
         live_adjustment,
         date_start_str,
+        matchup_period,
     )
 
 
@@ -443,6 +461,7 @@ def matchup_analysis(
         live_progress_by_date,
         live_adjustment,
         date_start_str,
+        matchup_period,
     ) = _fetch_live_matchup_context(
         yahoo_query,
         team1,
@@ -478,6 +497,7 @@ def matchup_analysis(
         "player_games": player_games,
         "live_game_progress": live_progress_by_date,
         "live_adjustment": live_adjustment,
+        "matchup_period": matchup_period,
     }
 
     if include_monte_carlo:
@@ -526,6 +546,7 @@ def matchup_analysis_monte_carlo(
         live_progress_by_date,
         live_adjustment,
         date_start_str,
+        matchup_period,
     ) = _fetch_live_matchup_context(
         yahoo_query,
         team1,
@@ -559,4 +580,5 @@ def matchup_analysis_monte_carlo(
         "player_games": player_games,
         "live_game_progress": live_progress_by_date,
         "live_adjustment": live_adjustment,
+        "matchup_period": matchup_period,
     }

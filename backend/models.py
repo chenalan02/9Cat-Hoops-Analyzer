@@ -3,6 +3,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from backend.core.logging import logger
 from backend.services.yahoo_client import (
+    _extract_bounds_from_matchup_entry,
+    cache_matchup_week_bounds,
     extract_player_from_yahoo_entry,
     get_yahoo_player_ranks_map,
     resolve_league_key,
@@ -184,6 +186,8 @@ def _find_subresource_dict(parts, key):
 
 class FantasyLeague:
     def __init__(self, yahoo_query, player_stats):
+        self.week_start = None
+        self.week_end = None
         if self._init_from_batch_api(yahoo_query, player_stats):
             return
         self._init_from_yfpy(yahoo_query, player_stats)
@@ -237,10 +241,16 @@ class FantasyLeague:
             )
             for entry in _numbered_items(matchups_container):
                 matchup_obj = entry.get("matchup") if isinstance(entry, dict) else entry
+                if not self.week_start or not self.week_end:
+                    ws, we = _extract_bounds_from_matchup_entry(matchup_obj)
+                    if ws and we:
+                        self.week_start, self.week_end = str(ws), str(we)
                 t1, t2 = _extract_teams_from_matchup(matchup_obj)
                 if t1 and t2:
                     self.weekly_matchups[str(t1)] = t2
                     self.weekly_matchups[str(t2)] = t1
+            if resolved_key and self.week_start and self.week_end:
+                cache_matchup_week_bounds(resolved_key, self.current_week, self.week_start, self.week_end)
 
             all_player_keys = []
             for entry in _numbered_items(teams_container):
@@ -374,10 +384,16 @@ class FantasyLeague:
             m_list = getattr(matchups_data, "matchups", matchups_data)
             if isinstance(m_list, list):
                 for m in m_list:
+                    if not self.week_start or not self.week_end:
+                        ws, we = _extract_bounds_from_matchup_entry(m)
+                        if ws and we:
+                            self.week_start, self.week_end = str(ws), str(we)
                     t1, t2 = _extract_teams_from_matchup(m)
                     if t1 and t2:
                         self.weekly_matchups[str(t1)] = t2
                         self.weekly_matchups[str(t2)] = t1
+                if league_key and self.week_start and self.week_end:
+                    cache_matchup_week_bounds(league_key, self.current_week, self.week_start, self.week_end)
         except Exception as exc:
             logger.warning("Could not fetch weekly matchups for week %s: %s", self.current_week, exc)
 
@@ -444,6 +460,8 @@ class FantasyLeague:
             "roster_positions": _to_plain_data(self.roster_positions),
             "stat_categories": _to_plain_data(self.stat_categories),
             "week_num": _to_plain_data(self.current_week),
+            "week_start": _to_plain_data(self.week_start),
+            "week_end": _to_plain_data(self.week_end),
             "weekly_matchups": _to_plain_data(self.weekly_matchups),
         }
 

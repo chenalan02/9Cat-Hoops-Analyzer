@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { fetchPlayerGameLogs } from '../services/apiClient.js';
 import {
   CATEGORIES,
@@ -86,14 +87,17 @@ export default function PlayerGameLogModal({
   }, [player?.name]);
 
   useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
     document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
     const onKeyDown = (e) => {
       if (e.key === 'Escape') onClose?.();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [onClose]);
@@ -369,7 +373,7 @@ export default function PlayerGameLogModal({
     );
   };
 
-  return (
+  const modalContent = (
     <div
       className="pgl-backdrop"
       onClick={(e) => {
@@ -672,4 +676,9 @@ export default function PlayerGameLogModal({
       </div>
     </div>
   );
+
+  if (typeof document !== 'undefined' && document.body) {
+    return createPortal(modalContent, document.body);
+  }
+  return modalContent;
 }

@@ -11,6 +11,7 @@ import StreamerRecommendationCard from '../components/streamer/StreamerRecommend
 import playerPositionsFallback from '../utils/playerPositionsFallback.json';
 import { fetchStreamerRecommendations } from '../services/apiClient.js';
 import { readSessionString, todayLocalDateString } from '../services/storageCache.js';
+import { formatMatchupDateRange } from '../utils/matchupHelpers.js';
 import {
   MATCHUP_OPP_STORAGE_KEY,
   MATCHUP_WEEK_STORAGE_KEY,
@@ -450,6 +451,9 @@ export default function StreamerPage() {
             {oppTeam && (
               <div className="matchup-pill highlight" style={{ padding: '8px 14px', fontSize: '0.85rem' }}>
                 ⚔️ <strong>{myTeam.name}</strong> vs. <strong>{oppTeam.name}</strong> &middot; Week {weekNum}
+                {Number(streamerRecs?.matchup_period?.num_days) > 7 && formatMatchupDateRange(streamerRecs.matchup_period)
+                  ? ` · ${formatMatchupDateRange(streamerRecs.matchup_period)}`
+                  : ''}
               </div>
             )}
             <YahooRefreshButton

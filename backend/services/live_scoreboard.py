@@ -160,6 +160,7 @@ def fetch_espn_scoreboard_for_date(target_date: datetime.date) -> dict[str, dict
 def get_live_game_progress(
     date_start: Any,
     now_et: datetime.datetime | None = None,
+    week_start: Any = None,
 ) -> dict[str, dict[str, dict[str, Any]]]:
     """Return live NBA game progress keyed by ISO date string and normalized NBA team abbr."""
     date_start_dt = parse_iso_date(date_start)
@@ -176,11 +177,18 @@ def get_live_game_progress(
         result[date_start_dt.isoformat()] = today_data
 
     # Past-midnight ET: include late West Coast games from yesterday only if still in progress
-    # and still within the current Mon-Sun fantasy scoring week.
+    # and still within the current matchup scoring period.
     if date_start_dt == today_et and current_et.hour < 5:
         prev_day = date_start_dt - datetime.timedelta(days=1)
-        week_monday = date_start_dt - datetime.timedelta(days=date_start_dt.weekday())
-        if prev_day >= week_monday:
+        default_monday = date_start_dt - datetime.timedelta(days=date_start_dt.weekday())
+        if week_start is not None:
+            try:
+                period_start = parse_iso_date(week_start)
+            except (ValueError, TypeError):
+                period_start = default_monday
+        else:
+            period_start = default_monday
+        if prev_day >= period_start:
             prev_data = fetch_espn_scoreboard_for_date(prev_day)
             if any(
                 info.get("state") == "in" and float(info.get("remaining_fraction") or 0.0) > 0.0

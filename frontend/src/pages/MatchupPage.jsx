@@ -452,6 +452,7 @@ export default function MatchupPage() {
             myTeam={myTeam}
             oppTeam={oppTeam}
             playerGames={playerGames}
+            matchupPeriod={analysisResult?.matchup_period || mcResult?.matchup_period}
           />
         )}
 

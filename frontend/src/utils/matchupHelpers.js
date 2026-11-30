@@ -134,6 +134,7 @@ export function runMatchupProjection({
           player_games: data.player_games,
           live_game_progress: data.live_game_progress,
           live_adjustment: data.live_adjustment,
+          matchup_period: data.matchup_period,
         };
       } else {
         mcData = await fetchMatchupProjection(leagueId, weekNum, {
@@ -344,4 +345,14 @@ export function getCategoryMagnitude(catKey, isPct, t1Val, t2Val, leader) {
   const intensity = diff >= thresh ? 'decisive' : diff <= Math.max(1, Math.floor(thresh / 4)) ? 'close' : 'solid';
   const subText = intensity === 'decisive' ? '★ Commanding' : intensity === 'close' ? '⚡ Tight Battle' : 'Solid Margin';
   return { text, subText, pillClass, intensity, diffStr: `${diff} ${catUnit}`, isWinning };
+}
+
+export function formatMatchupDateRange(matchupPeriod) {
+  if (!matchupPeriod?.week_start || !matchupPeriod?.week_end) return '';
+  const fmt = (iso) => {
+    const d = new Date(`${iso}T12:00:00`);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  };
+  return `${fmt(matchupPeriod.week_start)} – ${fmt(matchupPeriod.week_end)}`;
 }

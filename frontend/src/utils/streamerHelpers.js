@@ -1,7 +1,7 @@
 import { readSessionJson, writeSessionJson } from '../services/storageCache.js';
 
 export const MATCHUP_CACHE_STORAGE_KEY = '9cat_matchup_analysis_cache';
-export const STREAMER_CACHE_STORAGE_KEY = '9cat_matchup_streamer_cache_v29';
+export const STREAMER_CACHE_STORAGE_KEY = '9cat_matchup_streamer_cache_v30';
 export const STREAMER_PUNTS_STORAGE_KEY = '9cat_matchup_streamer_punts';
 export const MATCHUP_OPP_STORAGE_KEY = '9cat_matchup_selected_opp';
 export const MATCHUP_WEEK_STORAGE_KEY = '9cat_matchup_selected_week';

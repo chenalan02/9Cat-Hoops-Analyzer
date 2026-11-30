@@ -9,6 +9,7 @@ from backend.services.lineup_solver import (
     get_league_roster_slots,
     get_prepared_schedule,
     parse_positions,
+    resolve_matchup_window,
     solve_day_lineup_matrix,
 )
 from backend.services.stats_utils import (
@@ -184,9 +185,11 @@ def get_streamer_recommendations(
     punted_set = {canonical_cat(c) for c in (punted_cats or []) if canonical_cat(c)}
     today_dt = parse_iso_date(date_start)
     today_str = today_dt.isoformat()
-    next_sunday = today_dt + datetime.timedelta(days=(6 - today_dt.weekday()))
+    week_start, week_end = yahoo_client.get_matchup_week_bounds(yahoo_query, week_num)
+    period_start, period_end = resolve_matchup_window(today_dt, week_start, week_end)
+    solve_start = max(today_dt, period_start)
 
-    week_dates = list(iter_dates(today_dt, next_sunday))
+    week_dates = list(iter_dates(solve_start, period_end)) if solve_start <= period_end else []
     week_date_strings = [d.isoformat() for d in week_dates]
     window_date_strings = [today_str] if pickup_mode == "today" else week_date_strings
     window_date_set = set(window_date_strings)
@@ -381,7 +384,7 @@ def get_streamer_recommendations(
             "punt_z": cand_punt_z,
             "swing_z": cand_swing_z,
             "sched_score": win_games * max(0.5, 4.0 + cand_punt_z),
-            "specialist_score": min(win_games, 4) * cand_swing_z,
+            "specialist_score": min(win_games, max(4, (len(week_dates) + 1) // 2)) * cand_swing_z,
         })
 
     by_punt_z = sorted(fa_candidates, key=lambda c: c["punt_z"], reverse=True)[:60]
@@ -1138,6 +1141,12 @@ def get_streamer_recommendations(
 
     return {
         "pickup_mode": pickup_mode,
+        "matchup_period": {
+            "week_num": week_num,
+            "week_start": period_start.isoformat(),
+            "week_end": period_end.isoformat(),
+            "num_days": (period_end - period_start).days + 1,
+        },
         "punted_cats": sorted(punted_set),
         "has_beneficial_streamers": has_beneficial,
         "hold_recommended": hold_recommended,

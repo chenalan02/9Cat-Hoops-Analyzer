@@ -5,8 +5,12 @@ from unittest.mock import patch
 import numpy as np
 import pytz
 
-from backend.services import live_scoreboard, matchup_service, streamer_service
-from backend.services.lineup_solver import calculate_weekly_player_games
+from backend.services import live_scoreboard, matchup_service, streamer_service, yahoo_client
+from backend.services.lineup_solver import (
+    calculate_weekly_player_games,
+    get_prepared_schedule,
+    solve_optimal_lineup,
+)
 
 _ET = pytz.timezone("America/New_York")
 
@@ -671,6 +675,211 @@ class TestMatchupAndLineupIntegration(unittest.TestCase):
             self.assertEqual(recs_by_name["FA_Locked_Post"]["schedule"]["startable_dates"], ["2026-11-18"])
             self.assertNotIn("FA_Locked_Live", recs_by_name)  # OKC only plays Mon and is locked today -> 0 games left
             self.assertEqual(recs_by_name["FA_Unlocked_Pre"]["schedule"]["startable_dates"], ["2026-11-16", "2026-11-18"])
+
+    def test_multiweek_matchup_games_and_cup_final_filtered(self):
+        schedule = [
+            {"scheduled_date": "2026-11-30", "team": "BOS", "gameId": "0022600316"},
+            {"scheduled_date": "2026-12-05", "team": "BOS", "gameId": "0022601201"},
+            {"scheduled_date": "2026-12-11", "team": "BOS", "gameId": "0062600001"},  # NBA Cup Final (excluded)
+            {"scheduled_date": "2026-12-13", "team": "BOS", "gameId": "0022600349"},
+        ]
+        prepared = get_prepared_schedule(schedule)
+        self.assertNotIn(datetime.date(2026, 12, 11), prepared)
+
+        p_bos = _make_player("Jayson Tatum", "BOS", selected_position="SF")
+        team1 = {"team_id": 1, "players": [p_bos]}
+        team2 = {"team_id": 2, "players": [_make_player("Opp", "LAL", selected_position="C")]}
+
+        games_start = calculate_weekly_player_games(
+            team1,
+            team2,
+            date_start="2026-11-30",
+            nba_schedule=schedule,
+            week_start="2026-11-30",
+            week_end="2026-12-13",
+        )
+        self.assertEqual(games_start["team1"]["Jayson Tatum"]["total"], 3)
+        self.assertEqual(games_start["team1"]["Jayson Tatum"]["remaining"], 3)
+        self.assertEqual(games_start["team1"]["Jayson Tatum"]["played"], 0)
+
+        games_mid = calculate_weekly_player_games(
+            team1,
+            team2,
+            date_start="2026-12-07",
+            nba_schedule=schedule,
+            week_start="2026-11-30",
+            week_end="2026-12-13",
+        )
+        self.assertEqual(games_mid["team1"]["Jayson Tatum"]["total"], 3)
+        self.assertEqual(games_mid["team1"]["Jayson Tatum"]["played"], 2)
+        self.assertEqual(games_mid["team1"]["Jayson Tatum"]["remaining"], 1)
+
+        lineups, team_sched = solve_optimal_lineup(
+            team1,
+            team2,
+            date_start="2026-11-30",
+            roster_positions=[{"position": "SF", "count": 1, "is_starting_position": True}],
+            stats_source="weekly_stats",
+            nba_schedule=schedule,
+            week_start="2026-11-30",
+            week_end="2026-12-13",
+        )
+        self.assertIn("2026-12-13", lineups["team1"])
+        self.assertIn("Jayson Tatum", team_sched["team1"]["2026-12-13"])
+        self.assertEqual(team_sched["team1"]["2026-12-11"], {})
+
+    def test_live_progress_post_midnight_extended_week(self):
+        # Monday 2026-12-07 00:30 ET is day 8 of a 2-week matchup (2026-11-30..2026-12-13),
+        # so Sunday 2026-12-06 late games in progress belong to the active matchup period.
+        now_et = _ET.localize(datetime.datetime(2026, 12, 7, 0, 30, 0))
+        with patch.object(
+            live_scoreboard,
+            "fetch_espn_scoreboard_for_date",
+            side_effect=lambda d: (
+                {"LAL": {"event_id": "g1", "state": "in", "remaining_fraction": 0.25}}
+                if d == datetime.date(2026, 12, 6)
+                else {}
+            ),
+        ):
+            default_res = live_scoreboard.get_live_game_progress("2026-12-07", now_et=now_et)
+            self.assertNotIn("2026-12-06", default_res)
+
+            extended_res = live_scoreboard.get_live_game_progress(
+                "2026-12-07", now_et=now_et, week_start="2026-11-30"
+            )
+            self.assertIn("2026-12-06", extended_res)
+
+    def test_get_matchup_week_bounds_parsing_and_cache(self):
+        yahoo_client._WEEK_BOUNDS_CACHE.clear()
+
+        class _FakeResp:
+            def __init__(self, payload):
+                self._payload = payload
+
+            def json(self):
+                return self._payload
+
+        class _FakeQuery:
+            league_key = "454.l.94646"
+
+            def __init__(self):
+                self.calls = 0
+
+            def get_response(self, url):
+                self.calls += 1
+                return _FakeResp({
+                    "fantasy_content": {
+                        "league": [
+                            {"league_key": "454.l.94646"},
+                            {
+                                "scoreboard": {
+                                    "week": "7",
+                                    "0": {
+                                        "matchups": {
+                                            "0": {
+                                                "matchup": {
+                                                    "week": "7",
+                                                    "week_start": "2026-11-30",
+                                                    "week_end": "2026-12-13",
+                                                }
+                                            },
+                                            "count": 1,
+                                        }
+                                    },
+                                }
+                            },
+                        ]
+                    }
+                })
+
+        fake_q = _FakeQuery()
+        ws, we = yahoo_client.get_matchup_week_bounds(fake_q, 7)
+        self.assertEqual(ws, datetime.date(2026, 11, 30))
+        self.assertEqual(we, datetime.date(2026, 12, 13))
+        self.assertEqual(fake_q.calls, 1)
+
+        # Second call hits cache with zero network requests.
+        ws2, we2 = yahoo_client.get_matchup_week_bounds(fake_q, 7)
+        self.assertEqual((ws2, we2), (ws, we))
+        self.assertEqual(fake_q.calls, 1)
+
+        # Missing/mock query without get_response or week_bounds returns (None, None) cleanly.
+        self.assertEqual(yahoo_client.get_matchup_week_bounds(None, 7), (None, None))
+        self.assertEqual(yahoo_client.get_matchup_week_bounds(object(), 7), (None, None))
+        yahoo_client._WEEK_BOUNDS_CACHE.clear()
+
+    def test_matchup_and_streamers_multiweek_period_propagation(self):
+        yahoo_client._WEEK_BOUNDS_CACHE.clear()
+        schedule = [
+            {"scheduled_date": "2026-11-30", "team": "BOS"},
+            {"scheduled_date": "2026-12-02", "team": "BOS"},
+            {"scheduled_date": "2026-12-08", "team": "BOS"},
+            {"scheduled_date": "2026-12-12", "team": "BOS"},
+            {"scheduled_date": "2026-12-01", "team": "NYK"},
+            {"scheduled_date": "2026-12-03", "team": "NYK"},
+            {"scheduled_date": "2026-12-09", "team": "NYK"},
+            {"scheduled_date": "2026-12-13", "team": "NYK"},
+        ]
+        starter = _make_player("Tatum", "BOS", positions="SF,PF", selected_position="SF", pts=25.0)
+        opp_p = _make_player("Opp", "MIA", positions="C", selected_position="C", pts=20.0)
+        fa_p = _make_player("Mikal", "NYK", positions="SG,SF", z_total=1.5, pts=18.0)
+        pool = {
+            "Tatum": starter["weekly_stats"],
+            "Opp": opp_p["weekly_stats"],
+            "Mikal": fa_p["weekly_stats"],
+        }
+
+        class _FakeQuery:
+            league_key = "454.l.94646"
+
+        yahoo_client.cache_matchup_week_bounds("454.l.94646", 7, "2026-11-30", "2026-12-13")
+        try:
+            with (
+                patch.object(matchup_service, "get_live_team_stats", return_value=({}, False)),
+                patch.object(yahoo_client, "get_yahoo_fa_info_map", return_value={"Mikal": {"status": "", "positions": "SG,SF"}}),
+            ):
+                m_res = matchup_service.matchup_analysis(
+                    yahoo_query=_FakeQuery(),
+                    team1={"team_id": 1, "players": [starter]},
+                    team2={"team_id": 2, "players": [opp_p]},
+                    week_num=7,
+                    date_start="2026-11-30",
+                    roster_positions=[{"position": "SF", "count": 1, "is_starting_position": True}, {"position": "Util", "count": 1, "is_starting_position": True}],
+                    stats_source="weekly_stats",
+                    nba_schedule=schedule,
+                    live_progress_by_date={},
+                )
+                self.assertEqual(
+                    m_res["matchup_period"],
+                    {"week_num": 7, "week_start": "2026-11-30", "week_end": "2026-12-13", "num_days": 14},
+                )
+                self.assertEqual(m_res["player_games"]["team1"]["Tatum"]["total"], 4)
+                self.assertEqual(m_res["player_games"]["team1"]["Tatum"]["remaining"], 4)
+
+                s_res = streamer_service.get_streamer_recommendations(
+                    yahoo_query=_FakeQuery(),
+                    team1={"team_id": 1, "players": [starter]},
+                    team2={"team_id": 2, "players": [opp_p]},
+                    week_num=7,
+                    date_start="2026-11-30",
+                    roster_positions=[{"position": "SF", "count": 1, "is_starting_position": True}, {"position": "Util", "count": 1, "is_starting_position": True}],
+                    stats_source="weekly_stats",
+                    nba_schedule=schedule,
+                    player_stats_pool=pool,
+                    all_rostered_names={"Tatum", "Opp"},
+                    pickup_mode="week",
+                    ros_stats_pool=pool,
+                    live_progress_by_date={},
+                )
+                self.assertEqual(
+                    s_res["matchup_period"],
+                    {"week_num": 7, "week_start": "2026-11-30", "week_end": "2026-12-13", "num_days": 14},
+                )
+                mikal_rec = next(r for r in s_res["recommendations"] if r["player"]["name"] == "Mikal")
+                self.assertEqual(mikal_rec["schedule"]["games_remaining"], 4)
+                self.assertEqual(mikal_rec["schedule"]["startable_games"], 4)
+        finally:
+            yahoo_client._WEEK_BOUNDS_CACHE.clear()
 
     def test_backend_analysis_compat_import(self):
         import backend.analysis as analysis_compat

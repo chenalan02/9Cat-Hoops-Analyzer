@@ -1,3 +1,5 @@
+import { formatMatchupDateRange } from '../../utils/matchupHelpers.js';
+
 const IR_SLOTS = new Set(['IL', 'IL+', 'IR', 'IR+', 'NA']);
 
 function TeamGamesList({ teamName, teamKey, players, playerGames, totals }) {
@@ -47,7 +49,7 @@ function TeamGamesList({ teamName, teamKey, players, playerGames, totals }) {
   );
 }
 
-export default function RosterGamesSection({ myTeam, oppTeam, playerGames }) {
+export default function RosterGamesSection({ myTeam, oppTeam, playerGames, matchupPeriod = null }) {
   const isPlayerInIR = (p, teamKey) =>
     IR_SLOTS.has(String(p?.selected_position || '').toUpperCase().trim()) ||
     Boolean(playerGames?.[teamKey]?.[p?.name]?.is_ir);
@@ -61,13 +63,19 @@ export default function RosterGamesSection({ myTeam, oppTeam, playerGames }) {
 
   const t1 = summarize(myTeam.players, 'team1');
   const t2 = summarize(oppTeam.players, 'team2');
+  const isExtended = Number(matchupPeriod?.num_days) > 7;
+  const rangeLabel = isExtended ? formatMatchupDateRange(matchupPeriod) : '';
 
   return (
     <div className="roster-games-section card fade-up">
       <div className="roster-games-top-bar">
         <div className="roster-games-title-wrap">
           <h3 className="roster-games-title">📅 Weekly Roster Schedule &amp; Games Played</h3>
-          <span className="roster-games-sub">Active roster games this week (IR slots excluded)</span>
+          <span className="roster-games-sub">
+            {isExtended && rangeLabel
+              ? `Active roster games this matchup (${rangeLabel} · ${matchupPeriod.num_days} days, IR slots excluded)`
+              : 'Active roster games this week (IR slots excluded)'}
+          </span>
         </div>
         <div className="roster-games-summary-pills">
           <span className="rg-summary-pill you">

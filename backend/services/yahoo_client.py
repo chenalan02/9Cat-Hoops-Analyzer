@@ -1,14 +1,16 @@
+import datetime
 import json
 import threading
 import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 from yfpy.query import YahooFantasySportsQuery
 
 from backend.core.config import get_settings
 from backend.core.logging import logger
-from backend.services.stats_utils import parse_yahoo_stat_value
+from backend.services.stats_utils import parse_iso_date, parse_yahoo_stat_value
 from backend.utils import clean_player_name
 
 _QUERY_LOCK = threading.Lock()
@@ -17,6 +19,10 @@ _QUERY_CACHE: dict[str, YahooFantasySportsQuery] = {}
 _LIVE_STATS_CACHE: dict[tuple[str, str, int], tuple[float, dict[str, float], bool]] = {}
 _LIVE_STATS_LOCK = threading.Lock()
 _LIVE_STATS_TTL_SECS = 60.0
+
+_WEEK_BOUNDS_CACHE: dict[tuple[str, int], tuple[float, datetime.date, datetime.date]] = {}
+_WEEK_BOUNDS_LOCK = threading.Lock()
+_WEEK_BOUNDS_TTL = 21600  # 6 hours
 
 _YAHOO_FA_STATUS_CACHE: dict[str, tuple[float, dict[str, dict[str, str]]]] = {}
 _YAHOO_FA_STATUS_LOCK = threading.Lock()
@@ -99,6 +105,123 @@ def resolve_league_key(yahoo_query) -> str:
         league_key = yahoo_query.get_league_key()
         yahoo_query._cached_league_key = league_key
     return league_key
+
+
+def _extract_bounds_from_matchup_entry(matchup_obj) -> tuple[str | None, str | None]:
+    """Extract (week_start, week_end) strings from a dict or yfpy matchup object."""
+    inner = matchup_obj.get("matchup") if isinstance(matchup_obj, dict) and "matchup" in matchup_obj else getattr(matchup_obj, "matchup", matchup_obj)
+    if isinstance(inner, dict):
+        ws = inner.get("week_start")
+        we = inner.get("week_end")
+        if (ws is None or we is None) and isinstance(inner.get("0"), dict):
+            ws = ws or inner["0"].get("week_start")
+            we = we or inner["0"].get("week_end")
+        return ws, we
+    return getattr(inner, "week_start", None), getattr(inner, "week_end", None)
+
+
+def cache_matchup_week_bounds(
+    league_key: str | None,
+    week_num: int | None,
+    week_start: Any,
+    week_end: Any,
+) -> tuple[datetime.date | None, datetime.date | None]:
+    """Validate and store Yahoo matchup (week_start, week_end) dates in the 6h cache."""
+    if not league_key or week_num is None or week_start is None or week_end is None:
+        return None, None
+    try:
+        wk = int(week_num)
+        start_dt = parse_iso_date(week_start)
+        end_dt = parse_iso_date(week_end)
+    except (ValueError, TypeError):
+        return None, None
+
+    if start_dt > end_dt or (end_dt - start_dt).days > 30:
+        return None, None
+
+    with _WEEK_BOUNDS_LOCK:
+        _WEEK_BOUNDS_CACHE[(str(league_key), wk)] = (time.time(), start_dt, end_dt)
+    return start_dt, end_dt
+
+
+def _extract_week_bounds_from_scoreboard(scoreboard_data: Any) -> tuple[Any, Any]:
+    if not isinstance(scoreboard_data, dict):
+        return None, None
+    matchups = (
+        scoreboard_data.get("0", {}).get("matchups")
+        if isinstance(scoreboard_data.get("0"), dict)
+        else scoreboard_data.get("matchups")
+    )
+    entries = []
+    if isinstance(matchups, dict):
+        numbered = []
+        for k, v in matchups.items():
+            if k == "count":
+                continue
+            try:
+                idx = int(k)
+            except (ValueError, TypeError):
+                continue
+            numbered.append((idx, v))
+        numbered.sort(key=lambda pair: pair[0])
+        entries = [v for _, v in numbered]
+    elif isinstance(matchups, list):
+        entries = matchups
+
+    for entry in entries:
+        ws, we = _extract_bounds_from_matchup_entry(entry)
+        if ws is not None and we is not None:
+            return ws, we
+    return None, None
+
+
+def get_matchup_week_bounds(
+    yahoo_query,
+    week_num: int | None,
+    league_key: str | None = None,
+) -> tuple[datetime.date | None, datetime.date | None]:
+    """Return cached or freshly fetched (week_start, week_end) dates for a Yahoo matchup week."""
+    if yahoo_query is None or week_num is None:
+        return None, None
+    try:
+        wk = int(week_num)
+    except (ValueError, TypeError):
+        return None, None
+
+    if not league_key:
+        try:
+            league_key = resolve_league_key(yahoo_query)
+        except Exception:
+            return None, None
+    if not league_key:
+        return None, None
+
+    cache_key = (str(league_key), wk)
+    now = time.time()
+    with _WEEK_BOUNDS_LOCK:
+        cached = _WEEK_BOUNDS_CACHE.get(cache_key)
+        if cached and (now - cached[0]) < _WEEK_BOUNDS_TTL:
+            return cached[1], cached[2]
+
+    get_resp = getattr(yahoo_query, "get_response", None)
+    if not callable(get_resp):
+        return None, None
+
+    try:
+        url = f"https://fantasysports.yahooapis.com/fantasy/v2/league/{league_key}/scoreboard;week={wk}"
+        raw = get_resp(url).json()
+        league_parts = raw.get("fantasy_content", {}).get("league", [])
+        scoreboard_data = None
+        if isinstance(league_parts, list):
+            for part in league_parts:
+                if isinstance(part, dict) and "scoreboard" in part:
+                    scoreboard_data = part["scoreboard"]
+                    break
+        ws, we = _extract_week_bounds_from_scoreboard(scoreboard_data)
+        return cache_matchup_week_bounds(str(league_key), wk, ws, we)
+    except Exception as exc:
+        logger.debug("Could not fetch week bounds for league=%s week=%s: %s", league_key, wk, exc)
+        return None, None
 
 
 def get_live_team_stats(yahoo_query, team_id, week_num, league_key=None):

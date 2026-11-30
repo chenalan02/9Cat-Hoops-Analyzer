@@ -32,6 +32,9 @@ def get_prepared_schedule(nba_schedule):
 
     by_date = {}
     for row in rows:
+        if str(row.get("gameId") or "").strip().startswith("006"):
+            # Skip non-regular-season NBA Cup Championship exhibition games.
+            continue
         raw_date = row.get("scheduled_date")
         if raw_date is None:
             continue
@@ -51,18 +54,41 @@ def get_prepared_schedule(nba_schedule):
     return by_date
 
 
-def calculate_weekly_player_games(team1, team2, date_start, nba_schedule, live_progress_by_date=None):
+def resolve_matchup_window(date_start, week_start=None, week_end=None):
+    """Return (period_start, period_end), defaulting to the Mon-Sun week around date_start."""
     date_start_dt = parse_iso_date(date_start)
-    date_start_str = date_start_dt.isoformat()
     monday = date_start_dt - datetime.timedelta(days=date_start_dt.weekday())
     sunday = monday + datetime.timedelta(days=6)
+    if week_start is not None and week_end is not None:
+        try:
+            ws = parse_iso_date(week_start)
+            we = parse_iso_date(week_end)
+            if ws <= we:
+                return ws, we
+        except (ValueError, TypeError):
+            pass
+    return monday, sunday
+
+
+def calculate_weekly_player_games(
+    team1,
+    team2,
+    date_start,
+    nba_schedule,
+    live_progress_by_date=None,
+    week_start=None,
+    week_end=None,
+):
+    date_start_dt = parse_iso_date(date_start)
+    date_start_str = date_start_dt.isoformat()
+    period_start, period_end = resolve_matchup_window(date_start_dt, week_start, week_end)
 
     sched = get_prepared_schedule(nba_schedule)
     live_map = live_progress_by_date or {}
     team_total_games = {}
     team_played_games = {}
     team_live_info = {}
-    for day in iter_dates(monday, sunday):
+    for day in iter_dates(period_start, period_end):
         day_teams = sched.get(day)
         if not day_teams:
             continue
@@ -231,13 +257,24 @@ def solve_day_lineup_matrix(players_meta, active_slots):
     ]
 
 
-def solve_optimal_lineup(team1, team2, date_start, roster_positions, stats_source, nba_schedule, extra_dates=None):
+def solve_optimal_lineup(
+    team1,
+    team2,
+    date_start,
+    roster_positions,
+    stats_source,
+    nba_schedule,
+    extra_dates=None,
+    week_start=None,
+    week_end=None,
+):
     team1_schedule = {}
     team2_schedule = {}
 
     date_start_dt = parse_iso_date(date_start)
-    next_sunday = date_start_dt + datetime.timedelta(days=(6 - date_start_dt.weekday()))
-    window_dates_set = set(iter_dates(date_start_dt, next_sunday))
+    period_start, period_end = resolve_matchup_window(date_start_dt, week_start, week_end)
+    solve_start = max(date_start_dt, period_start)
+    window_dates_set = set(iter_dates(solve_start, period_end)) if solve_start <= period_end else set()
     if extra_dates:
         window_dates_set.update(parse_iso_date(d) for d in extra_dates)
     window_dates = sorted(window_dates_set)

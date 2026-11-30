@@ -9,6 +9,7 @@
   align-items: center;
   justify-content: center;
   padding: 1.25rem;
+  overscroll-behavior: contain;
 }
 
 .pgl-modal {
@@ -16,7 +17,9 @@
   width: 100%;
   max-width: 1020px;
   max-height: 90vh;
+  max-height: 90dvh;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -519,6 +522,7 @@
   .pgl-modal {
     padding: 1rem;
     max-height: 92vh;
+    max-height: 92dvh;
     border-radius: var(--radius-md);
   }
 
