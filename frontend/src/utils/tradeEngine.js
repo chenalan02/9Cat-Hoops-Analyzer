@@ -16,8 +16,12 @@ import { CATEGORIES, DB_Z_KEYS, getPlayerStatsObject, getPlayerMu, playerRatioMo
 export const PROJ_GAMES = 3.5;
 
 const IR_SET = new Set(['IL', 'IL+', 'IR', 'IR+', 'NA']);
+const STANDARD_IR_SLOTS = new Set(['IL', 'IR']);
+const PLUS_IR_SLOTS = new Set(['IL+', 'IR+']);
 const NON_STARTING_SLOTS = new Set(['BN', 'IL', 'IL+', 'IR', 'IR+', 'NA']);
 export const OUT_STATUS_SET = new Set(['OUT', 'INJ', 'INJ_OUT', 'IL', 'IL+', 'IR', 'IR+', 'O', 'SUSP']);
+const STANDARD_IL_ELIGIBLE = new Set(['INJ', 'INJ_OUT', 'IL', 'IR']);
+const PLUS_IL_ELIGIBLE = new Set(['OUT', 'INJ', 'INJ_OUT', 'IL', 'IL+', 'IR', 'IR+', 'O']);
 const STAT_KEYS = ['pts', 'reb', 'ast', 'stl', 'blk', 'fg3m', 'tov', 'fgm', 'fga', 'ftm', 'fta'];
 const COUNT_KEY = { PTS: 'pts', REB: 'reb', AST: 'ast', STL: 'stl', BLK: 'blk', '3PM': 'fg3m', TO: 'tov' };
 
@@ -1629,4 +1633,511 @@ export function computeFreeAgentSwaps(ctx, myTeamId, dropPlayers, options = {}) 
   }
 
   return [...dedup.values()];
+}
+
+function matchupWinProbFromCatProbs(probs) {
+  const n = probs?.length || 0;
+  if (n === 0) return 0.5;
+  const dp = new Array(n + 1).fill(0);
+  dp[0] = 1;
+  for (const rawP of probs) {
+    const p = Math.max(0, Math.min(1, Number(rawP) || 0));
+    const q = 1 - p;
+    for (let k = n; k >= 1; k--) {
+      dp[k] = dp[k] * q + dp[k - 1] * p;
+    }
+    dp[0] *= q;
+  }
+  const half = Math.floor(n / 2);
+  let winProb = n % 2 === 0 ? 0.5 * dp[half] : 0;
+  for (let k = half + 1; k <= n; k++) {
+    winProb += dp[k];
+  }
+  return winProb;
+}
+
+export function getStandardRosterCap(rosterPositions, fallback = 13) {
+  if (!Array.isArray(rosterPositions) || rosterPositions.length === 0) return fallback;
+  let total = 0;
+  for (const item of rosterPositions) {
+    if (typeof item === 'string') {
+      const pos = item.trim().toUpperCase();
+      if (pos && !IR_SET.has(pos)) total += 1;
+      continue;
+    }
+    const entry = item?.roster_position || item;
+    const pos = String(entry?.position || '').trim().toUpperCase();
+    const count = Math.max(0, Number(entry?.count ?? 1) || 0);
+    if (pos && !IR_SET.has(pos)) total += count;
+  }
+  return total > 0 ? total : fallback;
+}
+
+/** Counts league IL/IR vs IL+/IR+ slots from Yahoo roster_positions (excluding NA). */
+export function getIrSlotCounts(rosterPositions) {
+  let il = 0;
+  let ilPlus = 0;
+  if (!Array.isArray(rosterPositions) || rosterPositions.length === 0) {
+    return { il, ilPlus, total: 0 };
+  }
+  for (const item of rosterPositions) {
+    if (typeof item === 'string') {
+      const pos = item.trim().toUpperCase();
+      if (STANDARD_IR_SLOTS.has(pos)) il += 1;
+      else if (PLUS_IR_SLOTS.has(pos)) ilPlus += 1;
+      continue;
+    }
+    const entry = item?.roster_position || item;
+    const pos = String(entry?.position || '').trim().toUpperCase();
+    const count = Math.max(0, Number(entry?.count ?? 1) || 0);
+    if (STANDARD_IR_SLOTS.has(pos)) il += count;
+    else if (PLUS_IR_SLOTS.has(pos)) ilPlus += count;
+  }
+  return { il, ilPlus, total: il + ilPlus };
+}
+
+function expectedWinsAgainstOpps(teamDist, oppDists, activeCats = ALL_CAT_SET) {
+  if (!oppDists?.length) return (activeCats?.size ?? CATEGORIES.length) / 2;
+  let total = 0;
+  for (const oppDist of oppDists) {
+    for (const cat of CATEGORIES) {
+      if (activeCats.has(cat.key)) {
+        total += catWinProb(teamDist[cat.key], oppDist[cat.key], cat);
+      }
+    }
+  }
+  return total / oppDists.length;
+}
+
+function selectGreedyH2hDrops(poolPlayers, dropCount, contribMap, oppDists, activeCats = ALL_CAT_SET, valueFn = null) {
+  const kept = [...poolPlayers];
+  const dropped = [];
+  const runningTotals = emptyTotals();
+  for (const p of kept) {
+    addInto(runningTotals, contribMap.get(p.name), 1);
+  }
+
+  while (dropped.length < dropCount && kept.length > 0) {
+    let bestIdx = 0;
+    let bestExp = -Infinity;
+    let bestTieVal = Infinity;
+    let bestTotals = null;
+
+    for (let i = 0; i < kept.length; i++) {
+      const cand = kept[i];
+      const candTotals = addInto(cloneTotals(runningTotals), contribMap.get(cand.name), -1);
+      const candExp = expectedWinsAgainstOpps(distFromTotals(candTotals), oppDists, activeCats);
+      const tieVal = valueFn ? valueFn(cand) : 0;
+
+      if (
+        candExp > bestExp + 1e-6 ||
+        (Math.abs(candExp - bestExp) <= 1e-6 && tieVal < bestTieVal)
+      ) {
+        bestExp = candExp;
+        bestTieVal = tieVal;
+        bestIdx = i;
+        bestTotals = candTotals;
+      }
+    }
+
+    if (bestTotals) {
+      for (const k of Object.keys(bestTotals)) runningTotals[k] = bestTotals[k];
+    }
+    dropped.push(kept[bestIdx]);
+    kept.splice(bestIdx, 1);
+  }
+
+  return { kept, dropped, totals: runningTotals };
+}
+
+function playerFallbackZ(player, source) {
+  const s = getPlayerStatsObject(player, source);
+  const rawZ = s?.z_total ?? player?.z_total;
+  const parsed = Number(rawZ);
+  if (!s) return -999;
+  return Number.isFinite(parsed) ? parsed : -99;
+}
+
+/**
+ * Computes all-play H2H power rankings and a pairwise matchup matrix across all league teams
+ * using volume-weighted weekly distributions and variance.
+ */
+export function computeLeaguePowerRankings(leagueTeams, source = 'ros', optionsOrGames = PROJ_GAMES) {
+  const opts = typeof optionsOrGames === 'number'
+    ? { games: optionsOrGames }
+    : (optionsOrGames || {});
+  const {
+    games = PROJ_GAMES,
+    healthMode = 'full',
+    rosterPositions = null,
+  } = opts;
+  const standardCap = getStandardRosterCap(rosterPositions, 13);
+  const irSlotCounts = getIrSlotCounts(rosterPositions);
+
+  if (!Array.isArray(leagueTeams) || leagueTeams.length === 0) {
+    return { teams: [], matrix: {}, games, healthMode, standardCap, irSlotCounts, effectiveTeams: [] };
+  }
+
+  const contribById = new Map();
+  for (const team of leagueTeams) {
+    const cMap = new Map();
+    for (const p of (team.players || [])) {
+      cMap.set(p.name, playerContribution(p, source, games));
+    }
+    contribById.set(team.team_id, cMap);
+  }
+
+  const keptById = new Map();
+  const irChangesById = new Map();
+  const outExcludedById = new Map();
+  const waiverBackfillsById = new Map();
+
+  if (healthMode === 'current') {
+    let waiverTemplate = null;
+    let waiverContrib = null;
+    if (irSlotCounts.total > 0) {
+      const allPlayers = leagueTeams.flatMap(t => t.players || []);
+      const hasLeagueStats = allPlayers.some(p => isActiveSlot(p) && playerContribution(p, source, games) != null);
+      if (hasLeagueStats) {
+        waiverTemplate = buildReplacementPlayer(allPlayers, source, p => playerFallbackZ(p, source), 0);
+        waiverContrib = playerContribution(waiverTemplate, source, games);
+      }
+    }
+
+    for (const team of leagueTeams) {
+      const players = team.players || [];
+      const teamContribMap = contribById.get(team.team_id);
+      const kept = [];
+      const outExcluded = [];
+      let usedIl = 0;
+      let usedIlPlus = 0;
+      let slideableFromPlus = 0;
+
+      for (const p of players) {
+        const slot = String(p?.selected_position || '').toUpperCase().trim();
+        const st = String(p?.status || '').toUpperCase().trim();
+        if (!isActiveSlot(p)) {
+          if (STANDARD_IR_SLOTS.has(slot)) usedIl += 1;
+          else if (PLUS_IR_SLOTS.has(slot)) {
+            usedIlPlus += 1;
+            if (STANDARD_IL_ELIGIBLE.has(st)) slideableFromPlus += 1;
+          }
+          continue;
+        }
+        if (OUT_STATUS_SET.has(st)) outExcluded.push(p);
+        else kept.push(p);
+      }
+
+      const waiverBackfills = [];
+      if (waiverTemplate && waiverContrib && outExcluded.length > 0 && kept.length < standardCap) {
+        let openIl = Math.max(0, irSlotCounts.il - usedIl);
+        let openIlPlus = Math.max(0, irSlotCounts.ilPlus - usedIlPlus);
+        if (openIl > 0 && slideableFromPlus > 0) {
+          const shift = Math.min(openIl, slideableFromPlus);
+          openIl -= shift;
+          openIlPlus += shift;
+        }
+
+        const matched = new Set();
+        const assignReplacement = (p, targetSlot) => {
+          matched.add(p);
+          const idx = waiverBackfills.length + 1;
+          const repName = idx === 1 ? 'Waiver Replacement' : `Waiver Replacement #${idx}`;
+          const replacement = {
+            ...waiverTemplate,
+            name: repName,
+            _waiverBackfillFor: p.name,
+            _stashedSlot: targetSlot,
+          };
+          kept.push(replacement);
+          teamContribMap.set(repName, waiverContrib);
+          waiverBackfills.push({ player: p, slot: targetSlot, replacementName: repName });
+        };
+
+        // Pass A: INJ/INJ_OUT players prefer standard IL slots first, falling back to IL+
+        for (const p of outExcluded) {
+          if (kept.length >= standardCap) break;
+          const st = String(p?.status || '').toUpperCase().trim();
+          if (!STANDARD_IL_ELIGIBLE.has(st)) continue;
+          if (openIl > 0) {
+            openIl -= 1;
+            assignReplacement(p, 'IL');
+          } else if (openIlPlus > 0) {
+            openIlPlus -= 1;
+            assignReplacement(p, 'IL+');
+          }
+        }
+
+        // Pass B: O/OUT players require an IL+ slot
+        for (const p of outExcluded) {
+          if (kept.length >= standardCap) break;
+          if (matched.has(p)) continue;
+          const st = String(p?.status || '').toUpperCase().trim();
+          if (!PLUS_IL_ELIGIBLE.has(st)) continue;
+          if (openIlPlus > 0) {
+            openIlPlus -= 1;
+            assignReplacement(p, 'IL+');
+          }
+        }
+      }
+
+      keptById.set(team.team_id, kept);
+      outExcludedById.set(team.team_id, outExcluded);
+      waiverBackfillsById.set(team.team_id, waiverBackfills);
+      irChangesById.set(team.team_id, { activated: [], dropped: [] });
+    }
+  } else {
+    // Pass 1: temporary cap by fallback Z to form opponent baseline distributions.
+    const pass1DistById = new Map();
+    for (const team of leagueTeams) {
+      const players = team.players || [];
+      const cMap = contribById.get(team.team_id);
+      const pool = players.length > standardCap
+        ? [...players]
+            .sort((a, b) => (
+              ((cMap.get(b.name) != null ? 1 : 0) - (cMap.get(a.name) != null ? 1 : 0)) ||
+              (playerFallbackZ(b, source) - playerFallbackZ(a, source))
+            ))
+            .slice(0, standardCap)
+        : players;
+      const totals = emptyTotals();
+      for (const p of pool) addInto(totals, cMap.get(p.name), 1);
+      pass1DistById.set(team.team_id, distFromTotals(totals));
+    }
+
+    // Pass 2: H2H-optimal greedy drop over active + IR players down to standardCap.
+    for (const team of leagueTeams) {
+      const players = team.players || [];
+      const cMap = contribById.get(team.team_id);
+      const oppDists = [];
+      for (const [id, d] of pass1DistById) {
+        if (id !== team.team_id) oppDists.push(d);
+      }
+
+      let kept;
+      let dropped;
+      if (players.length > standardCap) {
+        ({ kept, dropped } = selectGreedyH2hDrops(
+          players,
+          players.length - standardCap,
+          cMap,
+          oppDists,
+          ALL_CAT_SET,
+          p => playerFallbackZ(p, source)
+        ));
+      } else {
+        kept = [...players];
+        dropped = [];
+      }
+
+      keptById.set(team.team_id, kept);
+      outExcludedById.set(team.team_id, []);
+      waiverBackfillsById.set(team.team_id, []);
+      irChangesById.set(team.team_id, {
+        activated: kept.filter(p => !isActiveSlot(p)),
+        dropped: dropped.filter(p => isActiveSlot(p)),
+      });
+    }
+  }
+
+  const distById = new Map();
+  const activeCountById = new Map();
+
+  for (const team of leagueTeams) {
+    const kept = keptById.get(team.team_id) || [];
+    const cMap = contribById.get(team.team_id);
+    const totals = emptyTotals();
+    for (const p of kept) addInto(totals, cMap.get(p.name), 1);
+    distById.set(team.team_id, distFromTotals(totals));
+    activeCountById.set(team.team_id, kept.length);
+  }
+
+  const matrix = {};
+  for (const teamA of leagueTeams) {
+    const distA = distById.get(teamA.team_id);
+    matrix[teamA.team_id] = {};
+    for (const teamB of leagueTeams) {
+      if (teamA.team_id === teamB.team_id) continue;
+      const distB = distById.get(teamB.team_id);
+      const perCat = {};
+      const probList = [];
+      let expectedCats = 0;
+      for (const cat of CATEGORIES) {
+        const p = catWinProb(distA[cat.key], distB[cat.key], cat);
+        perCat[cat.key] = p;
+        probList.push(p);
+        expectedCats += p;
+      }
+      matrix[teamA.team_id][teamB.team_id] = {
+        perCat,
+        expectedCats,
+        oppExpectedCats: CATEGORIES.length - expectedCats,
+        matchupWinProb: matchupWinProbFromCatProbs(probList),
+      };
+    }
+  }
+
+  const opps = leagueTeams.length - 1;
+  const rows = leagueTeams.map(team => {
+    const rowMatrix = matrix[team.team_id] || {};
+    const perCatWinProb = {};
+    for (const cat of CATEGORIES) perCatWinProb[cat.key] = 0;
+
+    let totalExpCats = 0;
+    let totalWinProb = 0;
+    let favoredCount = 0;
+    let unfavoredCount = 0;
+    let evenCount = 0;
+
+    if (opps > 0) {
+      for (const opp of leagueTeams) {
+        if (opp.team_id === team.team_id) continue;
+        const cell = rowMatrix[opp.team_id];
+        totalExpCats += cell.expectedCats;
+        totalWinProb += cell.matchupWinProb;
+        if (cell.matchupWinProb > 0.5001) favoredCount++;
+        else if (cell.matchupWinProb < 0.4999) unfavoredCount++;
+        else evenCount++;
+        for (const cat of CATEGORIES) {
+          perCatWinProb[cat.key] += cell.perCat[cat.key];
+        }
+      }
+      for (const cat of CATEGORIES) {
+        perCatWinProb[cat.key] /= opps;
+      }
+    } else {
+      for (const cat of CATEGORIES) perCatWinProb[cat.key] = 0.5;
+    }
+
+    return {
+      team,
+      teamId: team.team_id,
+      activeCount: activeCountById.get(team.team_id) ?? 0,
+      expectedCatWins: opps > 0 ? totalExpCats / opps : CATEGORIES.length / 2,
+      matchupWinPct: opps > 0 ? totalWinProb / opps : 0.5,
+      favoredCount,
+      unfavoredCount,
+      evenCount,
+      perCatWinProb,
+      catRanks: categoryRanks(team.team_id, distById),
+      dist: distById.get(team.team_id),
+      irChanges: irChangesById.get(team.team_id) || { activated: [], dropped: [] },
+      outExcluded: outExcludedById.get(team.team_id) || [],
+      waiverBackfills: waiverBackfillsById.get(team.team_id) || [],
+    };
+  });
+
+  const byExpCats = [...rows].sort(
+    (a, b) => (b.expectedCatWins - a.expectedCatWins)
+      || (b.matchupWinPct - a.matchupWinPct)
+      || String(a.team?.name || '').localeCompare(String(b.team?.name || ''))
+  );
+  const overallRankById = new Map(byExpCats.map((r, i) => [r.teamId, i + 1]));
+
+  const byWinPct = [...rows].sort(
+    (a, b) => (b.matchupWinPct - a.matchupWinPct)
+      || (b.expectedCatWins - a.expectedCatWins)
+      || String(a.team?.name || '').localeCompare(String(b.team?.name || ''))
+  );
+  const winRankById = new Map(byWinPct.map((r, i) => [r.teamId, i + 1]));
+
+  const teams = byExpCats.map(r => ({
+    ...r,
+    overallRank: overallRankById.get(r.teamId),
+    matchupWinRank: winRankById.get(r.teamId),
+  }));
+
+  const effectiveTeams = leagueTeams.map(team => {
+    const kept = keptById.get(team.team_id) || [];
+    return {
+      ...team,
+      players: kept.map(p => (isActiveSlot(p) ? p : { ...p, selected_position: 'BN' })),
+    };
+  });
+
+  return { teams, matrix, games, healthMode, standardCap, irSlotCounts, effectiveTeams };
+}
+
+/**
+ * For each Yahoo IR player, recommends the H2H-optimal active player to drop
+ * when activating that IR player (respecting active punts and other IR swaps/stashes).
+ */
+export function recommendIrDrops(rawCtx, myTeamId, irPlayers = [], activePlayers = [], irSwapsMap = {}, resolvedIrStashes = []) {
+  if (!rawCtx || myTeamId == null || !irPlayers?.length || !activePlayers?.length) {
+    return {};
+  }
+
+  const rawTeam = rawCtx.teamById.get(myTeamId);
+  if (!rawTeam) return {};
+
+  const oppDists = [];
+  for (const [id, d] of rawCtx.distById) {
+    if (id !== myTeamId) oppDists.push(d);
+  }
+
+  const byName = new Map((rawTeam.players || []).map(p => [p.name, p]));
+  const getContrib = (p) => {
+    if (!p) return null;
+    if (p.isReplacement && !p.isRealFreeAgent) {
+      return playerContribution(p, rawCtx.source);
+    }
+    return rawCtx.contrib.get(p.name) ?? playerContribution(p, rawCtx.source);
+  };
+
+  const out = {};
+  for (const irPlayer of irPlayers) {
+    const baseTotals = cloneTotals(rawCtx.totalsById.get(myTeamId) || emptyTotals());
+    const claimedByOthers = new Set();
+
+    for (const [otherIrName, cfg] of Object.entries(irSwapsMap || {})) {
+      if (otherIrName === irPlayer.name || !cfg?.enabled) continue;
+      addInto(baseTotals, getContrib(byName.get(otherIrName)), 1);
+      if (cfg.replacePlayerName && cfg.replacePlayerName !== '__NONE__') {
+        addInto(baseTotals, getContrib(byName.get(cfg.replacePlayerName)), -1);
+        claimedByOthers.add(cfg.replacePlayerName);
+      }
+    }
+
+    for (const stash of (resolvedIrStashes || [])) {
+      const stashName = stash?.stashPlayerName;
+      if (!stashName) continue;
+      addInto(baseTotals, getContrib(byName.get(stashName)), -1);
+      claimedByOthers.add(stashName);
+      if (stash?.replacementPlayer) {
+        addInto(baseTotals, getContrib(stash.replacementPlayer), 1);
+      }
+    }
+
+    const beforeWins = expectedWinsAgainstOpps(distFromTotals(baseTotals), oppDists, rawCtx.activeCats);
+    const withIrTotals = addInto(cloneTotals(baseTotals), getContrib(irPlayer), 1);
+
+    let bestPlayer = null;
+    let bestWins = -Infinity;
+    let bestPuntZ = Infinity;
+
+    for (const ap of activePlayers) {
+      if (claimedByOthers.has(ap.name)) continue;
+      const candTotals = addInto(cloneTotals(withIrTotals), getContrib(ap), -1);
+      const afterWins = expectedWinsAgainstOpps(distFromTotals(candTotals), oppDists, rawCtx.activeCats);
+      const apZ = rawCtx.puntValue(ap);
+      if (
+        afterWins > bestWins + 1e-6 ||
+        (Math.abs(afterWins - bestWins) <= 1e-6 && apZ < bestPuntZ)
+      ) {
+        bestWins = afterWins;
+        bestPuntZ = apZ;
+        bestPlayer = ap;
+      }
+    }
+
+    if (bestPlayer) {
+      out[irPlayer.name] = {
+        playerName: bestPlayer.name,
+        afterWins: bestWins,
+        delta: bestWins - beforeWins,
+      };
+    }
+  }
+
+  return out;
 }

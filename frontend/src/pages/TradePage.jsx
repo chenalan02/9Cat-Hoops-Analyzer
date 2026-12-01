@@ -27,6 +27,7 @@ import {
   computeTradeTargets,
   computeDropCandidates,
   computeFreeAgentSwaps,
+  recommendIrDrops,
 } from '../utils/tradeEngine.js';
 import './TradePage.css';
 
@@ -230,6 +231,11 @@ export default function TradePage() {
     return [...team.players].sort((a, b) => ctx.puntValue(b) - ctx.puntValue(a));
   }, [ctx, myTeamId]);
 
+  const irDropRecs = useMemo(() => {
+    if (!rawCtx || myTeamId == null || !irPlayers.length) return {};
+    return recommendIrDrops(rawCtx, myTeamId, irPlayers, activeRosterPlayers, irSwapsMap, resolvedIrStashes);
+  }, [rawCtx, myTeamId, irPlayers, activeRosterPlayers, irSwapsMap, resolvedIrStashes]);
+
   const handleToggleIr = (irPlayerName) => {
     const currentlyEnabled = Boolean(irSwapsMap[irPlayerName]?.enabled);
     if (currentlyEnabled) {
@@ -249,9 +255,12 @@ export default function TradePage() {
     const existingChoice = irSwapsMap[irPlayerName]?.replacePlayerName;
     const validExisting = existingChoice && !usedByOthers.has(existingChoice)
       && activeRosterPlayers.some(p => p.name === existingChoice);
+    const recChoice = irDropRecs[irPlayerName]?.playerName;
+    const validRec = recChoice && !usedByOthers.has(recChoice)
+      && activeRosterPlayers.some(p => p.name === recChoice);
     const pickedReplace = validExisting
       ? existingChoice
-      : (activeRosterPlayers.find(p => !usedByOthers.has(p.name))?.name ?? null);
+      : (validRec ? recChoice : (activeRosterPlayers.find(p => !usedByOthers.has(p.name))?.name ?? null));
 
     setIrSwapsMap(prev => ({
       ...prev,
@@ -641,6 +650,7 @@ export default function TradePage() {
           rawCtx={rawCtx}
           statsSource={statsSource}
           irDelta={irDelta}
+          recommendedDrops={irDropRecs}
         />
 
         <CategoryStandings

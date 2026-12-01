@@ -39,12 +39,12 @@ export default function StreamerFilterToolbar({
           <option value="delta_e">Sort: Impact (ΔE)</option>
           <option value="games">Sort: Startable Games</option>
           <option value="ros_rank">Sort: ROS Rank</option>
+          <option value="fg3m">Sort: 3PM / gm</option>
           <option value="pts">Sort: PTS / gm</option>
           <option value="reb">Sort: REB / gm</option>
           <option value="ast">Sort: AST / gm</option>
           <option value="stl">Sort: STL / gm</option>
           <option value="blk">Sort: BLK / gm</option>
-          <option value="fg3m">Sort: 3PM / gm</option>
         </select>
 
         <label className="sf-check" title="Hide GTD / Q / Doubtful / Out players">

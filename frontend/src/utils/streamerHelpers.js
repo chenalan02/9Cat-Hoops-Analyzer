@@ -7,7 +7,7 @@ export const MATCHUP_OPP_STORAGE_KEY = '9cat_matchup_selected_opp';
 export const MATCHUP_WEEK_STORAGE_KEY = '9cat_matchup_selected_week';
 
 export const STREAMER_POS_FILTERS = ['ALL', 'PG', 'SG', 'SF', 'PF', 'C'];
-export const STREAMER_CAT_FILTERS = ['ALL', 'PTS', 'REB', 'AST', 'STL', 'BLK', '3PM', 'FG%', 'FT%', 'TO'];
+export const STREAMER_CAT_FILTERS = ['ALL', 'FG%', 'FT%', '3PM', 'PTS', 'REB', 'AST', 'STL', 'BLK', 'TO'];
 
 export const IR_SLOTS = new Set(['IL', 'IL+', 'IR', 'IR+', 'NA']);
 export const OUT_STATUS_TAGS = new Set(['O', 'INJ', 'OUT', 'IL', 'INJURED', 'SUSP']);

@@ -1,14 +1,14 @@
 import { getCategoryMagnitude } from '../../utils/matchupHelpers.js';
 
 const LIVE_CATS = [
+  { key: 'fg%', short: 'FG%', label: 'Field Goal %', isPct: true },
+  { key: 'ft%', short: 'FT%', label: 'Free Throw %', isPct: true },
+  { key: 'fg3m', short: '3PM', label: '3-Pointers' },
   { key: 'pts', short: 'PTS', label: 'Points' },
   { key: 'reb', short: 'REB', label: 'Rebounds' },
   { key: 'ast', short: 'AST', label: 'Assists' },
   { key: 'stl', short: 'STL', label: 'Steals' },
   { key: 'blk', short: 'BLK', label: 'Blocks' },
-  { key: 'fg3m', short: '3PM', label: '3-Pointers' },
-  { key: 'fg%', short: 'FG%', label: 'Field Goal %', isPct: true },
-  { key: 'ft%', short: 'FT%', label: 'Free Throw %', isPct: true },
   { key: 'tov', short: 'TO', label: 'Turnovers' },
 ];
 

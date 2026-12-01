@@ -1,9 +1,15 @@
+const YAHOO_CAT_ORDER = ['fg%', 'ft%', 'fg3m', 'pts', 'reb', 'ast', 'stl', 'blk', 'tov'];
+
 function formatCatLabel(k) {
   return k === 'fg3m' ? '3PM' : k.toUpperCase();
 }
 
 export default function StreamerDiagnosticsCard({ categories = {}, streamerLoading, onRefresh }) {
-  const entries = Object.entries(categories);
+  const entries = Object.entries(categories).sort(([a], [b]) => {
+    const ia = YAHOO_CAT_ORDER.indexOf(a.toLowerCase());
+    const ib = YAHOO_CAT_ORDER.indexOf(b.toLowerCase());
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
   const safe = entries.filter(([, d]) => d.status === 'SAFE');
   const swing = entries.filter(([, d]) => d.status === 'SWING');
   const doomed = entries.filter(([, d]) => d.status === 'DOOMED');

@@ -98,12 +98,12 @@ export default function StreamerRecommendationCard({
   const ftDiffPct = dropStats?.ft_pct?.diff ?? 0;
 
   const statCategories = [
+    { key: 'FG3M', label: '3PM', pVal: p.mu_fg3m, dropVal: dropStats?.fg3m?.drop_pg, diff: dropStats?.fg3m?.diff_pg, netWk: dropStats?.fg3m?.net_weekly },
     { key: 'PTS',  label: 'PTS', pVal: p.mu_pts,  dropVal: dropStats?.pts?.drop_pg,  diff: dropStats?.pts?.diff_pg,  netWk: dropStats?.pts?.net_weekly },
     { key: 'REB',  label: 'REB', pVal: p.mu_reb,  dropVal: dropStats?.reb?.drop_pg,  diff: dropStats?.reb?.diff_pg,  netWk: dropStats?.reb?.net_weekly },
     { key: 'AST',  label: 'AST', pVal: p.mu_ast,  dropVal: dropStats?.ast?.drop_pg,  diff: dropStats?.ast?.diff_pg,  netWk: dropStats?.ast?.net_weekly },
     { key: 'STL',  label: 'STL', pVal: p.mu_stl,  dropVal: dropStats?.stl?.drop_pg,  diff: dropStats?.stl?.diff_pg,  netWk: dropStats?.stl?.net_weekly },
     { key: 'BLK',  label: 'BLK', pVal: p.mu_blk,  dropVal: dropStats?.blk?.drop_pg,  diff: dropStats?.blk?.diff_pg,  netWk: dropStats?.blk?.net_weekly },
-    { key: 'FG3M', label: '3PM', pVal: p.mu_fg3m, dropVal: dropStats?.fg3m?.drop_pg, diff: dropStats?.fg3m?.diff_pg, netWk: dropStats?.fg3m?.net_weekly },
     { key: 'TO',   label: 'TO',  lowerBetter: true, pVal: p.mu_tov, dropVal: dropStats?.tov?.drop_pg, diff: dropStats?.tov?.diff_pg, netWk: dropStats?.tov?.net_weekly },
   ];
 
@@ -252,6 +252,37 @@ export default function StreamerRecommendationCard({
           </div>
         )}
 
+        <div className="sc-efficiency-dual-grid">
+          <ShootingEfficiencyTile
+            label="Field Goals (FG%)"
+            unit="FGA"
+            isContested={contestedCatSet.has('FG%')}
+            vsDrop={vsDrop}
+            diffPct={fgDiffPct}
+            pickPct={p.fg_pct}
+            pickMakes={fgStreamerFgm}
+            pickAtt={fgStreamerFga}
+            dropPct={dropStats ? dropStats.fg_pct.drop : 0}
+            dropMakes={fgDropFgm}
+            dropAtt={fgDropFga}
+            diffAtt={fgDiffFga}
+          />
+          <ShootingEfficiencyTile
+            label="Free Throws (FT%)"
+            unit="FTA"
+            isContested={contestedCatSet.has('FT%')}
+            vsDrop={vsDrop}
+            diffPct={ftDiffPct}
+            pickPct={p.ft_pct}
+            pickMakes={ftStreamerFtm}
+            pickAtt={ftStreamerFta}
+            dropPct={dropStats ? dropStats.ft_pct.drop : 0}
+            dropMakes={ftDropFtm}
+            dropAtt={ftDropFta}
+            diffAtt={ftDiffFta}
+          />
+        </div>
+
         <div className="sc-stat-tiles-grid">
           {statCategories.map(st => {
             const diff = st.diff ?? 0;
@@ -290,37 +321,6 @@ export default function StreamerRecommendationCard({
               </div>
             );
           })}
-        </div>
-
-        <div className="sc-efficiency-dual-grid">
-          <ShootingEfficiencyTile
-            label="Field Goals (FG%)"
-            unit="FGA"
-            isContested={contestedCatSet.has('FG%')}
-            vsDrop={vsDrop}
-            diffPct={fgDiffPct}
-            pickPct={p.fg_pct}
-            pickMakes={fgStreamerFgm}
-            pickAtt={fgStreamerFga}
-            dropPct={dropStats ? dropStats.fg_pct.drop : 0}
-            dropMakes={fgDropFgm}
-            dropAtt={fgDropFga}
-            diffAtt={fgDiffFga}
-          />
-          <ShootingEfficiencyTile
-            label="Free Throws (FT%)"
-            unit="FTA"
-            isContested={contestedCatSet.has('FT%')}
-            vsDrop={vsDrop}
-            diffPct={ftDiffPct}
-            pickPct={p.ft_pct}
-            pickMakes={ftStreamerFtm}
-            pickAtt={ftStreamerFta}
-            dropPct={dropStats ? dropStats.ft_pct.drop : 0}
-            dropMakes={ftDropFtm}
-            dropAtt={ftDropFta}
-            diffAtt={ftDiffFta}
-          />
         </div>
       </div>
 

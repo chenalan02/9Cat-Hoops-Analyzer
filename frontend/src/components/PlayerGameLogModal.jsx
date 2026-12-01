@@ -20,16 +20,16 @@ const SPLIT_ROWS = [
 ];
 
 const CHART_STATS = [
-  { key: 'pts', label: 'PTS' },
-  { key: 'min', label: 'MIN' },
-  { key: 'reb', label: 'REB' },
-  { key: 'ast', label: 'AST' },
-  { key: 'fg3m', label: '3PM' },
-  { key: 'stl', label: 'STL' },
-  { key: 'blk', label: 'BLK' },
   { key: 'fg_pct', label: 'FG%', isPct: true },
   { key: 'ft_pct', label: 'FT%', isPct: true },
+  { key: 'fg3m', label: '3PM' },
+  { key: 'pts', label: 'PTS' },
+  { key: 'reb', label: 'REB' },
+  { key: 'ast', label: 'AST' },
+  { key: 'stl', label: 'STL' },
+  { key: 'blk', label: 'BLK' },
   { key: 'tov', label: 'TO', lowerBetter: true },
+  { key: 'min', label: 'MIN' },
   { key: 'plus_minus', label: '+/-', signed: true },
 ];
 
@@ -502,14 +502,14 @@ export default function PlayerGameLogModal({
                       <th>Window</th>
                       <th>GP</th>
                       <th>MIN</th>
+                      <th>FG%</th>
+                      <th>FT%</th>
+                      <th>3PM</th>
                       <th>PTS</th>
                       <th>REB</th>
                       <th>AST</th>
                       <th>STL</th>
                       <th>BLK</th>
-                      <th>3PM</th>
-                      <th>FG%</th>
-                      <th>FT%</th>
                       <th>TO</th>
                       <th>+/-</th>
                     </tr>
@@ -534,6 +534,15 @@ export default function PlayerGameLogModal({
                             )}
                           </td>
                           <td>
+                            <div>{formatSplitPct(sp.fg_pct)}</div>
+                            <div className="pgl-sub-split">{sp.fgm.toFixed(1)}/{sp.fga.toFixed(1)}</div>
+                          </td>
+                          <td>
+                            <div>{formatSplitPct(sp.ft_pct)}</div>
+                            <div className="pgl-sub-split">{sp.ftm.toFixed(1)}/{sp.fta.toFixed(1)}</div>
+                          </td>
+                          <td>{sp.fg3m.toFixed(1)}</td>
+                          <td>
                             <span>{sp.pts.toFixed(1)}</span>
                             {Math.abs(ptsDelta) >= 2.5 && (
                               <span className={`pgl-inline-delta ${ptsDelta > 0 ? 'up' : 'down'}`}>
@@ -545,15 +554,6 @@ export default function PlayerGameLogModal({
                           <td>{sp.ast.toFixed(1)}</td>
                           <td>{sp.stl.toFixed(1)}</td>
                           <td>{sp.blk.toFixed(1)}</td>
-                          <td>{sp.fg3m.toFixed(1)}</td>
-                          <td>
-                            <div>{formatSplitPct(sp.fg_pct)}</div>
-                            <div className="pgl-sub-split">{sp.fgm.toFixed(1)}/{sp.fga.toFixed(1)}</div>
-                          </td>
-                          <td>
-                            <div>{formatSplitPct(sp.ft_pct)}</div>
-                            <div className="pgl-sub-split">{sp.ftm.toFixed(1)}/{sp.fta.toFixed(1)}</div>
-                          </td>
                           <td>{sp.tov.toFixed(1)}</td>
                           <td>
                             {sp.plus_minus != null
@@ -607,14 +607,14 @@ export default function PlayerGameLogModal({
                       <th>Matchup</th>
                       <th>W/L</th>
                       <th>MIN</th>
+                      <th>FG</th>
+                      <th>FT</th>
+                      <th>3PM</th>
                       <th>PTS</th>
                       <th>REB</th>
                       <th>AST</th>
                       <th>STL</th>
                       <th>BLK</th>
-                      <th>3PM</th>
-                      <th>FG</th>
-                      <th>FT</th>
                       <th>TO</th>
                       <th>+/-</th>
                     </tr>
@@ -639,12 +639,6 @@ export default function PlayerGameLogModal({
                           )}
                         </td>
                         <td>{g.min}</td>
-                        <td className="pgl-pts-cell">{g.pts}</td>
-                        <td>{g.reb}</td>
-                        <td>{g.ast}</td>
-                        <td>{g.stl}</td>
-                        <td>{g.blk}</td>
-                        <td>{g.fg3m}</td>
                         <td>
                           <span>{g.fgm}-{g.fga}</span>
                           {g.fg_pct != null && (
@@ -657,6 +651,12 @@ export default function PlayerGameLogModal({
                             <span className="pgl-pct-inline"> ({formatSplitPct(g.ft_pct)})</span>
                           )}
                         </td>
+                        <td>{g.fg3m}</td>
+                        <td className="pgl-pts-cell">{g.pts}</td>
+                        <td>{g.reb}</td>
+                        <td>{g.ast}</td>
+                        <td>{g.stl}</td>
+                        <td>{g.blk}</td>
                         <td>{g.tov}</td>
                         <td>
                           {g.plus_minus != null ? (

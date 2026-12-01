@@ -21,6 +21,7 @@ export default function IrActivationPanel({
   rawCtx,
   statsSource,
   irDelta,
+  recommendedDrops = {},
 }) {
   const [showStashPicker, setShowStashPicker] = useState(false);
 
@@ -115,6 +116,10 @@ export default function IrActivationPanel({
             const hasStats = playerContribution(irPlayer, statsSource) != null;
             const slotLabel = String(irPlayer.selected_position || 'IL').toUpperCase();
             const selectVal = cfg.replacePlayerName || '__NONE__';
+            const recName = recommendedDrops?.[irPlayer.name]?.playerName || null;
+            const orderedActivePlayers = recName
+              ? [...activePlayers].sort((a, b) => (a.name === recName ? -1 : b.name === recName ? 1 : 0))
+              : activePlayers;
 
             return (
               <div key={irPlayer.name} className={`ir-sim-row ${isEnabled ? 'enabled' : ''}`}>
@@ -153,11 +158,12 @@ export default function IrActivationPanel({
                     aria-label={`Select active player replaced by ${irPlayer.name}`}
                   >
                     <option value="__NONE__">Open spot (no drop)</option>
-                    {activePlayers.map(ap => {
+                    {orderedActivePlayers.map(ap => {
                       const apRank = getMarketRank(rawCtx, ap.name);
                       const apZ = rawCtx.puntValue(ap);
                       const reason = getClaimReason(irPlayer.name, ap.name);
                       const disabled = reason != null;
+                      const isRec = recName != null && ap.name === recName && !disabled;
                       const reasonSuffix = reason === 'stashed'
                         ? ' [stashed on IR]'
                         : reason === 'replaced'
@@ -165,7 +171,7 @@ export default function IrActivationPanel({
                           : '';
                       return (
                         <option key={ap.name} value={ap.name} disabled={disabled}>
-                          {ap.name} ({apRank != null ? `#${apRank} · ` : ''}Z {formatZ(apZ)}){reasonSuffix}
+                          {ap.name}{isRec ? ' ★ Recommended' : ''} ({apRank != null ? `#${apRank} · ` : ''}Z {formatZ(apZ)}){reasonSuffix}
                         </option>
                       );
                     })}
